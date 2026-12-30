@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dragon AI Vault: owner</title>
+<style>
+:root{--bg:#eef3ef;--card:#fff;--ink:#10261f;--line:#c6d5cc;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0c1914;--card:#132820;--ink:#e6f2ec;--line:#2a483b;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+header{background:#0f3b2e;color:#fff;padding:18px;border-bottom:5px solid #e0a92e}h1{margin:0;font:700 1.7rem Georgia,serif}
+main{max-width:700px;margin:auto;padding:14px}
+section,article{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:12px}
+input,button{font:inherit;padding:8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);max-width:100%;margin:3px 0}
+button{font-weight:600;cursor:pointer}#msg{font-weight:600;overflow-wrap:anywhere}
+</style></head><body>
+<header><h1>Dragon AI Vault</h1>Owner dashboard. Practice credits only.</header>
+<main>
+<p id="msg" role="status"></p>
+<section id="login"><input id="email" type="email" placeholder="Email" autocomplete="username"> <input id="pass" type="password" placeholder="Password" autocomplete="current-password"> <button id="in">Sign in</button></section>
+<div id="app" hidden>
+<p><button id="reload">Refresh</button> <button id="out">Sign out</button></p>
+<section><h2>Waiting for approval</h2><div id="pending"></div></section>
+<div id="agents"></div>
+<section><h2>New agent</h2><input id="name" placeholder="Agent name" maxlength="30"> <input id="credits" type="number" min="0" value="1000" aria-label="Starting credits"> <button id="create">Create agent</button></section>
+<section><h2>History</h2><div id="history"></div></section>
+</div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const db=supabase.createClient('https://ghndjtudcvtotcvjwsir.supabase.co','sb_publishable_Kqwk4rbEVvfGdvvbZASu5Q_K27Ri5lp');
+const $=id=>document.getElementById(id),say=t=>$('msg').textContent=t;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const btn=(what,id,label)=>`<button data-what="${what}" data-id="${id}">${label}</button>`;
+function show(on){$('login').hidden=on;$('app').hidden=!on}
+async function load(){
+ const {data:owner,error}=await db.rpc('is_owner');
+ if(error||!owner){show(false);say(error?error.message:'This account is not an owner.');await db.auth.signOut();return}
+ const a=await db.from('agents').select('id,name,wallet,savings,invested,daily_limit,frozen').order('id');
+ const h=await db.from('history').select('*').order('id',{ascending:false}).limit(100);
+ if(a.error||h.error){say((a.error||h.error).message);return}
+ show(true);
+ const names=Object.fromEntries(a.data.map(x=>[x.id,x.name]));
+ const line=x=>`${esc(names[x.agent_id])}: ${esc(x.action)} ${x.amount}`;
+ $('pending').innerHTML=h.data.filter(x=>x.status==='pending').map(x=>`<p>${line(x)} ${btn('approve',x.id,'Approve')} ${btn('decline',x.id,'Decline')}</p>`).join('')||'Nothing waiting.';
+ $('agents').innerHTML=a.data.map(x=>`<article><h2>${esc(x.name)}${x.frozen?' (frozen)':''}</h2><p>Wallet ${x.wallet}<br>Savings ${x.savings}<br>Invested ${x.invested}<br>Daily limit ${x.daily_limit}</p><input type="number" min="0" placeholder="Amount" id="amt${x.id}"> ${btn('give',x.id,'Give credits')} ${btn('limit',x.id,'Set limit')} ${btn('freeze',x.id,x.frozen?'Unfreeze':'Freeze')}</article>`).join('')||'<p>No agents yet. Create one below.</p>';
+ $('history').innerHTML=h.data.map(x=>`<div>${line(x)} (${esc(x.status)})</div>`).join('')||'No activity yet.';
+}
+async function run(args){
+ const {data,error}=await db.rpc('owner_do',args);
+ if(error){say(error.message);return}
+ say(args.p_what==='create'?'Agent key (shown once, copy it now): '+data:data);
+ load();
+}
+$('in').onclick=async()=>{say('Signing in…');const {error}=await db.auth.signInWithPassword({email:$('email').value,password:$('pass').value});$('pass').value='';if(error)say(error.message);else{say('');load()}};
+$('out').onclick=async()=>{await db.auth.signOut();show(false);say('');['pending','agents','history'].forEach(i=>$(i).innerHTML='')};
+$('reload').onclick=load;
+$('create').onclick=()=>run({p_what:'create',p_name:$('name').value,p_amount:$('credits').value===''?null:+$('credits').value});
+document.addEventListener('click',e=>{
+ const d=e.target.dataset;if(!d.what)return;
+ let amt=null;
+ if(d.what==='give'||d.what==='limit'){const v=$('amt'+d.id).value;if(v===''){say('Type an amount first.');return}amt=+v}
+ run({p_what:d.what,p_id:+d.id,p_amount:amt});
+});
+db.auth.getSession().then(({data})=>{if(data.session)load()});
+</script></body></html>
